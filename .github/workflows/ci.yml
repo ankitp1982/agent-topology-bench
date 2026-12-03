@@ -16,3 +16,4 @@ jobs:
           node-version: "24"
       - run: node --test *.test.ts
       - run: node run_experiment.ts
+      - run: node examples/wave-budget.ts

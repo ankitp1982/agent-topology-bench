@@ -11,6 +11,25 @@ test("selects parallel_fanout for independent subtasks", () => {
   const res = analyzeTopology(nodes);
   assert.equal(res.topology, "parallel_fanout");
   assert.equal(res.maxDepth, 1);
+  assert.equal(res.maxWaveEstimatedTokens, 2450);
+});
+
+test("downgrades wide parallel_fanout to staged_pipeline when wave exceeds maxWaveTokens", () => {
+  const nodes: TaskNode[] = [
+    { id: "audit_auth", dependsOn: [], estimatedTokens: 9000 },
+    { id: "audit_billing", dependsOn: [], estimatedTokens: 9500 },
+    { id: "audit_webhooks", dependsOn: [], estimatedTokens: 8500 },
+  ];
+  const res = analyzeTopology(nodes, { maxWaveTokens: 20000 });
+  assert.equal(res.topology, "staged_pipeline");
+  assert.equal(res.maxWaveEstimatedTokens, 27000);
+  for (const maxWaveTokens of [27000, 32000]) {
+    assert.equal(analyzeTopology(nodes, { maxWaveTokens }).topology, "parallel_fanout");
+  }
+  assert.equal(analyzeTopology(nodes).topology, "parallel_fanout");
+  for (const maxWaveTokens of [0, -1, 1.5, Infinity, NaN]) {
+    assert.throws(() => analyzeTopology(nodes, { maxWaveTokens }), RangeError);
+  }
 });
 
 test("selects single_agent for tightly coupled sequential chain", () => {
