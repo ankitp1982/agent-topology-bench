@@ -6,6 +6,10 @@ export interface TaskNode {
   estimatedTokens: number;
 }
 
+export interface TopologyOptions {
+  maxWaveTokens?: number;
+}
+
 export interface TopologyAnalysis {
   topology: ExecutionTopology;
   nodeCount: number;
@@ -13,6 +17,7 @@ export interface TopologyAnalysis {
   decomposability: number;
   sequentialCoupling: number;
   totalEstimatedTokens: number;
+  maxWaveEstimatedTokens: number;
 }
 
 export class CyclicTaskGraphError extends Error {
@@ -36,7 +41,11 @@ export class DuplicateNodeError extends Error {
   }
 }
 
-export function analyzeTopology(nodes: TaskNode[]): TopologyAnalysis {
+export function analyzeTopology(nodes: TaskNode[], options: TopologyOptions = {}): TopologyAnalysis {
+  const cap = options.maxWaveTokens;
+  if (cap !== undefined && (!Number.isSafeInteger(cap) || cap < 1)) {
+    throw new RangeError("maxWaveTokens must be a positive integer");
+  }
   if (nodes.length === 0) {
     throw new Error("Task graph cannot be empty");
   }
@@ -97,15 +106,25 @@ export function analyzeTopology(nodes: TaskNode[]): TopologyAnalysis {
     throw new CyclicTaskGraphError("Cycle detected in task dependency graph");
   }
 
+  const waveTokens = new Map<number, number>();
+  for (const node of nodes) {
+    const d = depth.get(node.id) ?? 1;
+    waveTokens.set(d, (waveTokens.get(d) ?? 0) + Math.max(0, node.estimatedTokens));
+  }
+
   const maxDepth = Math.max(...depth.values());
+  const maxWaveEstimatedTokens = Math.max(...waveTokens.values());
   const independentCount = nodes.filter((n) => n.dependsOn.length === 0).length;
   const decomposability = Number((independentCount / nodes.length).toFixed(3));
   const sequentialCoupling = Number(((maxDepth - 1) / Math.max(1, nodes.length - 1)).toFixed(3));
   const totalEstimatedTokens = nodes.reduce((acc, n) => acc + Math.max(0, n.estimatedTokens), 0);
 
+  const overWaveBudget =
+    cap !== undefined && maxWaveEstimatedTokens > cap;
+
   let topology: ExecutionTopology = "single_agent";
   if (maxDepth === 1 && nodes.length > 1) {
-    topology = "parallel_fanout";
+    topology = overWaveBudget ? "staged_pipeline" : "parallel_fanout";
   } else if (decomposability >= 0.45 && sequentialCoupling <= 0.65 && nodes.length >= 4) {
     topology = "staged_pipeline";
   }
@@ -117,5 +136,6 @@ export function analyzeTopology(nodes: TaskNode[]): TopologyAnalysis {
     decomposability,
     sequentialCoupling,
     totalEstimatedTokens,
+    maxWaveEstimatedTokens,
   };
 }
