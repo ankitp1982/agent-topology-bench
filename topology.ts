@@ -58,6 +58,9 @@ export function analyzeTopology(nodes: TaskNode[], options: TopologyOptions = {}
     if (byId.has(node.id)) {
       throw new DuplicateNodeError(`Duplicate task node id: ${node.id}`);
     }
+    if (!Number.isFinite(node.estimatedTokens)) {
+      throw new RangeError(`Task '${node.id}' estimatedTokens must be finite`);
+    }
     byId.set(node.id, node);
     indegree.set(node.id, 0);
     dependents.set(node.id, []);
