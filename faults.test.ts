@@ -44,5 +44,6 @@ test("computes critical-path depth on diamond dependency graph", () => {
   ];
   const res = analyzeTopology(nodes);
   assert.equal(res.maxDepth, 3);
+  assert.equal(res.maxWaveEstimatedTokens, 1400);
   assert.equal(res.totalEstimatedTokens, 2800);
 });
