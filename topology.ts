@@ -113,9 +113,12 @@ export function analyzeTopology(nodes: TaskNode[], options: TopologyOptions = {}
 
   const waveTokens = new Map<number, number>();
   let maxWaveEstimatedTokens = 0;
+  let totalEstimatedTokens = 0;
   for (const node of nodes) {
     const d = depth.get(node.id) ?? 1;
-    const updatedWaveTokens = (waveTokens.get(d) ?? 0) + Math.max(0, node.estimatedTokens);
+    const estimatedTokens = Math.max(0, node.estimatedTokens);
+    totalEstimatedTokens += estimatedTokens;
+    const updatedWaveTokens = (waveTokens.get(d) ?? 0) + estimatedTokens;
     waveTokens.set(d, updatedWaveTokens);
     maxWaveEstimatedTokens = Math.max(maxWaveEstimatedTokens, updatedWaveTokens);
   }
@@ -123,7 +126,9 @@ export function analyzeTopology(nodes: TaskNode[], options: TopologyOptions = {}
   const independentCount = nodes.filter((n) => n.dependsOn.length === 0).length;
   const decomposability = Number((independentCount / nodes.length).toFixed(3));
   const sequentialCoupling = Number(((maxDepth - 1) / Math.max(1, nodes.length - 1)).toFixed(3));
-  const totalEstimatedTokens = nodes.reduce((acc, n) => acc + Math.max(0, n.estimatedTokens), 0);
+  if (!Number.isFinite(totalEstimatedTokens) || !Number.isFinite(maxWaveEstimatedTokens)) {
+    throw new RangeError("Graph token total exceeds the finite range");
+  }
 
   const overWaveBudget =
     cap !== undefined && maxWaveEstimatedTokens > cap;
