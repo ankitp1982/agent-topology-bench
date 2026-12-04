@@ -84,11 +84,13 @@ export function analyzeTopology(nodes: TaskNode[], options: TopologyOptions = {}
   }
 
   let visited = 0;
+  let maxDepth = 0;
   let head = 0;
   while (head < queue.length) {
     const curr = queue[head++]!;
     visited += 1;
     const currDepth = depth.get(curr) ?? 1;
+    maxDepth = Math.max(maxDepth, currDepth);
     for (const nxt of dependents.get(curr) ?? []) {
       const prevDepth = depth.get(nxt) ?? 1;
       if (currDepth + 1 > prevDepth) {
@@ -107,13 +109,14 @@ export function analyzeTopology(nodes: TaskNode[], options: TopologyOptions = {}
   }
 
   const waveTokens = new Map<number, number>();
+  let maxWaveEstimatedTokens = 0;
   for (const node of nodes) {
     const d = depth.get(node.id) ?? 1;
-    waveTokens.set(d, (waveTokens.get(d) ?? 0) + Math.max(0, node.estimatedTokens));
+    const updatedWaveTokens = (waveTokens.get(d) ?? 0) + Math.max(0, node.estimatedTokens);
+    waveTokens.set(d, updatedWaveTokens);
+    maxWaveEstimatedTokens = Math.max(maxWaveEstimatedTokens, updatedWaveTokens);
   }
 
-  const maxDepth = Math.max(...depth.values());
-  const maxWaveEstimatedTokens = Math.max(...waveTokens.values());
   const independentCount = nodes.filter((n) => n.dependsOn.length === 0).length;
   const decomposability = Number((independentCount / nodes.length).toFixed(3));
   const sequentialCoupling = Number(((maxDepth - 1) / Math.max(1, nodes.length - 1)).toFixed(3));
