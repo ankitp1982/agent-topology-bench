@@ -16,12 +16,16 @@ function measureLargeDagRoutingMs(nodeCount: number): number {
 }
 
 const dataset = loadRecordedTraces();
+const options = process.argv.slice(2);
+if (options.some(option => option !== "--legacy")) throw new Error("Usage: node run_experiment.ts [--legacy]");
+const mode = options.includes("--legacy") ? "legacy" : "terminal";
+console.log(`Scoring: ${mode}`);
 const strategies = ["single_agent", "parallel_fanout", "staged_pipeline", "auto_routed"] as const;
 
 console.log("| Strategy | Accuracy (%) | Avg Tokens / Task | p95 Route Latency (ms) |");
 console.log("|---|---|---|---|");
 for (const strat of strategies) {
-  const res = runReplaySuite(dataset, strat);
+  const res = runReplaySuite(dataset, strat, mode);
   console.log(`| ${res.strategy} | ${res.accuracyRate.toFixed(1)}% | ${res.avgTokens} | ${res.p95RoutingMs} ms |`);
 }
 console.log("");

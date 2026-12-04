@@ -15,6 +15,10 @@ export interface RecordedRun {
   scenario: string;
   strategy: ExecutionTopology;
   output: string;
+  nodeOutputs?: Array<{
+    id: string;
+    output: string;
+  }>;
   promptTokens: number;
   completionTokens: number;
   totalTokens: number;
@@ -22,8 +26,18 @@ export interface RecordedRun {
   waves: number;
   durationMs: number;
 }
-export interface RecordedDataset { model: string; recordedAt: string; scenarios: WorkloadScenario[]; runs: RecordedRun[]; }
-export interface ModelResponse { text: string; promptTokens: number; completionTokens: number; totalTokens: number; }
+export interface RecordedDataset {
+  model: string;
+  recordedAt: string;
+  scenarios: WorkloadScenario[];
+  runs: RecordedRun[];
+}
+export interface ModelResponse {
+  text: string;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+}
 export type ModelGenerateFn = (prompt: string, signal: AbortSignal) => Promise<ModelResponse>;
 
 export function createGeminiGenerator(apiKey = process.env.GEMINI_API_KEY): ModelGenerateFn {
@@ -39,7 +53,11 @@ export function createGeminiGenerator(apiKey = process.env.GEMINI_API_KEY): Mode
     if (!resp.ok) throw new Error(`Gemini API error ${resp.status}: ${await resp.text()}`);
     const data = (await resp.json()) as {
       candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-      usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; totalTokenCount?: number };
+      usageMetadata?: {
+        promptTokenCount?: number;
+        candidatesTokenCount?: number;
+        totalTokenCount?: number;
+      };
     };
     const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
     if (!text) throw new Error("Gemini API returned empty candidate text");
@@ -49,9 +67,19 @@ export function createGeminiGenerator(apiKey = process.env.GEMINI_API_KEY): Mode
   };
 }
 
+export function terminalNodeIds(nodes: readonly TaskNode[]): string[] {
+  const dependencies = new Set(nodes.flatMap(node => node.dependsOn));
+  return nodes.filter(node => !dependencies.has(node.id)).map(node => node.id);
+}
+
 function planNodes(scenario: WorkloadScenario, strategy: ExecutionTopology): PromptTaskNode[] {
   if (strategy === "single_agent") {
-    const prompt = ["Solve all steps in order and end with ANSWER: <value>.", ...scenario.nodes.map((n, i) => `Step ${i + 1} (${n.id}): ${n.prompt}`)].join("\n");
+    const terminalIds = terminalNodeIds(scenario.nodes).join(", ");
+    const prompt = [
+      "Solve all steps in order.",
+      ...scenario.nodes.map((node, index) => `Step ${index + 1} (${node.id}): ${node.prompt}`),
+      `End with ANSWER: <values>, listing the answers for these terminal nodes in order: ${terminalIds}.`,
+    ].join("\n");
     return [{ id: `${scenario.name}_single`, dependsOn: [], estimatedTokens: scenario.nodes.reduce((a, n) => a + n.estimatedTokens, 0), prompt }];
   }
   return strategy === "parallel_fanout" ? scenario.nodes.map((n) => ({ ...n, dependsOn: [] })) : scenario.nodes;
@@ -71,9 +99,18 @@ export async function recordScenarioRun(scenario: WorkloadScenario, strategy: Ex
     totalTokens += reply.totalTokens;
     return reply.text;
   }, { maxConcurrency: strategy === "single_agent" ? 1 : 4 });
-  const depTargets = new Set(planned.flatMap((n) => n.dependsOn));
-  const output = planned.filter((n) => !depTargets.has(n.id)).map((n) => res.outcomes.get(n.id)?.value ?? "").filter(Boolean).join(" | ");
-  return { scenario: scenario.name, strategy, output, promptTokens, completionTokens, totalTokens, status: res.status, waves: res.wavesExecuted, durationMs: Math.round(performance.now() - t0) };
+  const nodeOutputs = planned.flatMap(node => {
+    const value = res.outcomes.get(node.id)?.value;
+    return value === undefined ? [] : [{ id: node.id, output: value }];
+  });
+  const terminals = new Set(terminalNodeIds(planned));
+  const output = nodeOutputs.filter(node => terminals.has(node.id)).map(node => node.output).join(" | ");
+  return {
+    scenario: scenario.name, strategy, output,
+    ...(strategy === "single_agent" ? {} : { nodeOutputs }),
+    promptTokens, completionTokens, totalTokens, status: res.status,
+    waves: res.wavesExecuted, durationMs: Math.round(performance.now() - t0),
+  };
 }
 
 export async function recordAllTraces(scenarios: WorkloadScenario[], generate: ModelGenerateFn, outPath?: string | URL): Promise<RecordedDataset> {
