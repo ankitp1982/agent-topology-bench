@@ -43,3 +43,19 @@ test("selects single_agent for tightly coupled sequential chain", () => {
   assert.equal(res.topology, "single_agent");
   assert.equal(res.maxDepth, 4);
 });
+
+test("analyzes a 150,000-node dependency chain", () => {
+  const nodeCount = 150_000;
+  const nodes: TaskNode[] = Array.from({ length: nodeCount }, (_, index) => ({
+    id: String(index),
+    dependsOn: index === 0 ? [] : [String(index - 1)],
+    estimatedTokens: index === nodeCount - 1 ? 3 : 1,
+  }));
+
+  const result = analyzeTopology(nodes);
+  assert.equal(result.topology, "single_agent");
+  assert.equal(result.nodeCount, nodeCount);
+  assert.equal(result.maxDepth, nodeCount);
+  assert.equal(result.totalEstimatedTokens, nodeCount + 2);
+  assert.equal(result.maxWaveEstimatedTokens, 3);
+});
