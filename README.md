@@ -28,25 +28,26 @@ node --test *.test.ts
 node run_experiment.ts
 ```
 
-## Measured Results (9 Recorded `gemini-3.5-flash-lite` Engineering Workloads)
-`run_experiment.ts` replays `traces/recorded_runs.json` across 9 software-engineering DAG workloads spanning parallel code/config security audits, hybrid incident triage and PR blast-radius synthesis, and sequential multi-hop auth/cache/deploy traces (`temperature: 0.1`, `maxOutputTokens: 256`, `maxConcurrency: 1` for `single_agent` and `4` for multi-node strategies):
+## Replay results
 
-| Strategy | Accuracy (%) | Avg Tokens / Task | p95 Route Latency (ms) |
-|---|---|---|---|
-| single_agent | 77.8% (7/9) | 350 | < 0.01 ms |
-| parallel_fanout | 33.3% (3/9) | 471 | < 0.01 ms |
-| staged_pipeline | 88.9% (8/9) | 629 | < 0.01 ms |
-| auto_routed | 88.9% (8/9) | 567 | < 0.15 ms |
+`node run_experiment.ts` scores the terminal nodes of the original task graph
+in their declared order. `node run_experiment.ts --legacy` uses the terminal
+nodes of each strategy's execution graph. Both commands read the same stored
+Gemini traces for the nine engineering workloads.
 
-Large-graph scaling on Apple Silicon (`measureLargeDagRoutingMs` in `run_experiment.ts`):
-- 100-node DAG analysis: `0.4208 ms`
-- 1000-node DAG analysis: `0.668 ms`
+| Strategy | Original scorer | Terminal scorer | Average tokens per task |
+| --- | ---: | ---: | ---: |
+| single_agent | 7/9 | 7/9 | 350 |
+| parallel_fanout | 3/9 | 4/9 | 471 |
+| staged_pipeline | 8/9 | 8/9 | 629 |
+| auto_routed | 8/9 | 8/9 | 567 |
 
-Notes from the replay numbers:
-- `auto_routed` matches `staged_pipeline` at `88.9%` (`8/9`) accuracy while averaging `567` tokens per task (`9.9%` fewer tokens than always running `staged_pipeline` at `629` tokens).
-- `single_agent` uses the fewest tokens (`350`) but drops to `77.8%` (`7/9`) when bundling multiple code-audit snippets or hops into a single prompt.
-- Forced `parallel_fanout` collapses to `33.3%` (`3/9`) because hybrid and sequential traces lose upstream context.
-- Pre-flight structural routing (`analyzeTopology`) takes under `0.15 ms` p95 across the 9 recorded workloads.
+The fan-out run for `pr_blast_radius_1` included intermediate answers alongside
+a correct terminal answer. Scoring the original terminal nodes gives it credit.
+New traces retain node IDs for each recorded output. The existing cassette
+uses planned-node order, and replay rejects records with an ambiguous segment
+count. The command also reports local routing time. With nine observations,
+its p95 is the largest observed routing time in that run.
 
 ## Scope
 Keeping `topology.ts`, `scheduler.ts`, `trace_recorder.ts`, and `replay.ts` on Node's built-in test runner avoids `npm install` overhead and keeps startup sub-millisecond.
@@ -55,3 +56,35 @@ The analyzer expects the task graph before execution. Re-run it on the remaining
 
 ## License
 MIT
+
+## Capture a token-cap comparison
+
+Run both captures against the fixture workloads with the same Gemini credential
+and Node.js 24. Each capture requires provider access and writes a new file.
+
+```sh
+node trace_recorder.ts capture-256.json 256
+node trace_recorder.ts capture-512.json 512
+node run_experiment.ts --dataset capture-256.json
+node run_experiment.ts --dataset capture-512.json
+```
+
+Check that the workload and recorder digests match and both captures report the
+same model version. Look at `MAX_TOKENS`, missing stop reasons, and failed runs
+before comparing accuracy. Each attempted call records the submitted prompt's
+digest. Returned calls include the consumed answer's digest, usage and any
+version or finish reason supplied by the provider. A request that fails before
+returning remains visible with its input digest and failed status. The checked-in
+cassette predates these fields.
+
+On November 30, a single pair of captures on the nine fixture workloads used
+Gemini 3.5 Flash-Lite at the same temperature. Each cap made 69 calls.
+
+| Output cap | MAX_TOKENS stops | Auto-routed score | Total tokens |
+| ---: | ---: | ---: | ---: |
+| 256 | 1 | 8/9 | 12,259 |
+| 512 | 0 | 8/9 | 13,084 |
+
+For `pr_blast_radius_1`'s `diff_db` call, the prompt digests were identical and
+the reported finish reason changed from `MAX_TOKENS` to `STOP`. Keep 256 as the
+baseline and use 512 when investigating truncated responses.
