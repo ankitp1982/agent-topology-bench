@@ -42,12 +42,16 @@ Gemini traces for the nine engineering workloads.
 | staged_pipeline | 8/9 | 8/9 | 629 |
 | auto_routed | 8/9 | 8/9 | 567 |
 
-The fan-out run for `pr_blast_radius_1` included intermediate answers alongside
-a correct terminal answer. Scoring the original terminal nodes gives it credit.
-New traces retain node IDs for each recorded output. The existing cassette
-uses planned-node order, and replay rejects records with an ambiguous segment
-count. The command also reports local routing time. With nine observations,
-its p95 is the largest observed routing time in that run.
+The fan-out run for `pr_blast_radius_1` had a correct terminal answer alongside
+intermediate answers. Scoring every fan-out leaf graded those intermediates as
+part of the answer. [PR #10](https://github.com/ankitp1982/agent-topology-bench/pull/10)
+keeps the original workload's terminal node IDs as the grading target for
+every strategy. The cassette uses planned-node order and replay rejects
+ambiguous output counts. New traces record node IDs directly.
+
+```sh
+node --test --test-name-pattern="terminal scoring corrects" replay.test.ts
+```
 
 ## Scope
 Keeping `topology.ts`, `scheduler.ts`, `trace_recorder.ts`, and `replay.ts` on Node's built-in test runner avoids `npm install` overhead and keeps startup sub-millisecond.
@@ -57,34 +61,38 @@ The analyzer expects the task graph before execution. Re-run it on the remaining
 ## License
 MIT
 
-## Capture a token-cap comparison
+## Replay the 256 vs. 512 token-cap comparison
 
-Run both captures against the fixture workloads with the same Gemini credential
-and Node.js 24. Each capture requires provider access and writes a new file.
+```sh
+node compare_caps.ts traces/2026-12-06-cap-256.json traces/2026-12-06-cap-512.json
+```
+
+The December 6 captures ran the same nine workloads and recorder at
+temperature 0.1 on Gemini 3.5 Flash-Lite. Each cap made 69 provider calls.
+The command runs offline, matches calls by workload, strategy and node,
+and checks the prompt digests before reporting stop-reason changes.
+
+| Output cap | MAX_TOKENS stops | Single-agent | Fan-out | Pipeline | Auto-routed | Total tokens |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 256 | 6 | 8/9 | 2/9 | 7/9 | 6/9 | 12,913 |
+| 512 | 0 | 9/9 | 3/9 | 8/9 | 8/9 | 13,494 |
+
+61 calls had identical prompt digests. Six of those changed from `MAX_TOKENS`
+to `STOP`. Eight downstream prompts differed. The higher cap used 4.5% more
+total tokens in this pair. An earlier November 30 pair scored 8/9 on auto-routing
+at both caps. Keep 256 as the default and test 512 when a workload is truncated.
+
+The published JSON preserves both recordings' outcomes, stops, and usage. It
+replaces one synthetic home-directory prefix with `/fixture/home`. Capture
+metadata keeps the original workload and raw file hashes, and the per-call
+digests refer to the original provider inputs and outputs.
+
+## Record a fresh pair
+
+These commands require a Gemini credential and Node.js 24.
 
 ```sh
 node trace_recorder.ts capture-256.json 256
 node trace_recorder.ts capture-512.json 512
-node run_experiment.ts --dataset capture-256.json
-node run_experiment.ts --dataset capture-512.json
+node compare_caps.ts capture-256.json capture-512.json
 ```
-
-Check that the workload and recorder digests match and both captures report the
-same model version. Look at `MAX_TOKENS`, missing stop reasons, and failed runs
-before comparing accuracy. Each attempted call records the submitted prompt's
-digest. Returned calls include the consumed answer's digest, usage and any
-version or finish reason supplied by the provider. A request that fails before
-returning remains visible with its input digest and failed status. The checked-in
-cassette predates these fields.
-
-On November 30, a single pair of captures on the nine fixture workloads used
-Gemini 3.5 Flash-Lite at the same temperature. Each cap made 69 calls.
-
-| Output cap | MAX_TOKENS stops | Auto-routed score | Total tokens |
-| ---: | ---: | ---: | ---: |
-| 256 | 1 | 8/9 | 12,259 |
-| 512 | 0 | 8/9 | 13,084 |
-
-For `pr_blast_radius_1`'s `diff_db` call, the prompt digests were identical and
-the reported finish reason changed from `MAX_TOKENS` to `STOP`. Keep 256 as the
-baseline and use 512 when investigating truncated responses.
